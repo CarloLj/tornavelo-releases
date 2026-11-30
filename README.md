@@ -6,7 +6,7 @@
 
 [Download](https://github.com/CarloLj/tornavelo-releases/releases) · [Website](https://www.tornavelo.com) · [itch.io](https://crllj.itch.io/tornavelo) · [Español](#español)
 
-Tornavelo was called Momentum. It is in open beta. It is free to play, with no subscription and no account.
+Tornavelo is in open beta. It is free to play, with no subscription and no account.
 
 ## What it does
 
@@ -36,7 +36,7 @@ Tornavelo was called Momentum. It is in open beta. It is free to play, with no s
 | No trainer? | Explore with a gamepad or keyboard |
 | Languages | English and Spanish |
 
-A Mac beta (0.4.2) is available on [itch.io](https://crllj.itch.io/tornavelo). Releases here are for Windows.
+A Mac beta (0.5.0) is available on [itch.io](https://crllj.itch.io/tornavelo). Releases here are for Windows.
 
 ## Install on Windows
 
@@ -49,7 +49,7 @@ The beta is not signed, so Windows may show "Windows protected your PC" the firs
 To check your download, compare it with the SHA-256 shown in its release:
 
 ```powershell
-Get-FileHash .\Tornavelo-0.4.2-win64.zip -Algorithm SHA256
+Get-FileHash .\Tornavelo-0.5.0-win64.zip -Algorithm SHA256
 ```
 
 ## Keyboard
@@ -83,7 +83,7 @@ This repository holds only the downloads and their documentation, not the source
 
 **Un juego de ciclismo indoor. Pedalea en tu rodillo y siente en las piernas las subidas de la pantalla.**
 
-Tornavelo antes se llamaba Momentum. Está en beta abierta. Es gratis, sin suscripción y sin cuenta.
+Tornavelo está en beta abierta. Es gratis, sin suscripción y sin cuenta.
 
 - **Subidas que se sienten.** La pendiente controla la resistencia del rodillo y tú eliges el cambio virtual.
 - **Rebufo.** A rueda de otro ciclista, la resistencia del aire baja hasta un 22 %.
@@ -94,7 +94,7 @@ Tornavelo antes se llamaba Momentum. Está en beta abierta. Es gratis, sin suscr
 
 **Instalar en Windows:** descarga el `.zip` desde [Releases](https://github.com/CarloLj/tornavelo-releases/releases), elige **Extraer todo** y abre `Tornavelo.exe`. La beta no está firmada: si Windows avisa, elige **Más información** y **Ejecutar de todas formas**.
 
-**Requisitos:** Windows 10 u 11 de 64 bits, con Bluetooth LE para el rodillo. Está diseñado en torno al Wahoo KICKR CORE; otros modelos aún no están confirmados. Sin rodillo puedes usar mando o teclado. La beta para Mac (0.4.2) está en [itch.io](https://crllj.itch.io/tornavelo).
+**Requisitos:** Windows 10 u 11 de 64 bits, con Bluetooth LE para el rodillo. Está diseñado en torno al Wahoo KICKR CORE; otros modelos aún no están confirmados. Sin rodillo puedes usar mando o teclado. La beta para Mac (0.5.0) está en [itch.io](https://crllj.itch.io/tornavelo).
 
 ---
 
