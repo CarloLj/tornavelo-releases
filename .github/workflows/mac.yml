@@ -32,12 +32,12 @@ jobs:
           python-version: '3.12'
       - name: Download
         run: |
-          gh release download "mac-$VERSION" -p "Momentum-$VERSION-mac-unsigned.zip"
-          echo "$SHA256  Momentum-$VERSION-mac-unsigned.zip" | shasum -a 256 -c -
-          ditto -x -k "Momentum-$VERSION-mac-unsigned.zip" .
+          gh release download "mac-$VERSION" -p "Tornavelo-$VERSION-mac-unsigned.zip"
+          echo "$SHA256  Tornavelo-$VERSION-mac-unsigned.zip" | shasum -a 256 -c -
+          ditto -x -k "Tornavelo-$VERSION-mac-unsigned.zip" .
       - name: Bluetooth bridge, universal
         run: |
-          PB="$PWD/Momentum.app/Contents/Resources/Data/StreamingAssets/PythonBridge"
+          PB="$PWD/Tornavelo.app/Contents/Resources/Data/StreamingAssets/PythonBridge"
           mkdir -p b/wheels && cp -R "$PB/src" b/src && cd b
           lipo -archs "$(python -c 'import sys; print(sys._base_executable)')" | tee archs.txt
           grep -q x86_64 archs.txt && grep -q arm64 archs.txt
@@ -65,13 +65,13 @@ jobs:
       - name: Sign (ad hoc) and pack
         id: pack
         run: |
-          xattr -cr Momentum.app
-          codesign --force --deep --sign - Momentum.app
-          codesign --verify --deep --strict --verbose=2 Momentum.app
-          lipo -archs Momentum.app/Contents/MacOS/*
-          ditto -c -k --keepParent Momentum.app "Momentum-$VERSION-mac.zip"
-          echo "sha256=$(shasum -a 256 "Momentum-$VERSION-mac.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          gh release upload "mac-$VERSION" "Momentum-$VERSION-mac.zip" --clobber
+          xattr -cr Tornavelo.app
+          codesign --force --deep --sign - Tornavelo.app
+          codesign --verify --deep --strict --verbose=2 Tornavelo.app
+          lipo -archs Tornavelo.app/Contents/MacOS/*
+          ditto -c -k --keepParent Tornavelo.app "Tornavelo-$VERSION-mac.zip"
+          echo "sha256=$(shasum -a 256 "Tornavelo-$VERSION-mac.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          gh release upload "mac-$VERSION" "Tornavelo-$VERSION-mac.zip" --clobber
   start:
     needs: sign
     strategy:
@@ -85,11 +85,11 @@ jobs:
     steps:
       - name: The game and its bridge start
         run: |
-          gh release download "mac-$VERSION" -p "Momentum-$VERSION-mac.zip"
-          echo "$SUM  Momentum-$VERSION-mac.zip" | shasum -a 256 -c -
-          ditto -x -k "Momentum-$VERSION-mac.zip" . && uname -m
-          codesign --verify --deep --strict Momentum.app
-          EXE=$(ls Momentum.app/Contents/MacOS/* | head -1)
+          gh release download "mac-$VERSION" -p "Tornavelo-$VERSION-mac.zip"
+          echo "$SUM  Tornavelo-$VERSION-mac.zip" | shasum -a 256 -c -
+          ditto -x -k "Tornavelo-$VERSION-mac.zip" . && uname -m
+          codesign --verify --deep --strict Tornavelo.app
+          EXE=$(ls Tornavelo.app/Contents/MacOS/* | head -1)
           "$EXE" -batchmode -nographics -logFile "$PWD/player.log" & PID=$!
           ok=
           for i in $(seq 1 90); do
