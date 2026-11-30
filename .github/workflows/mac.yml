@@ -27,7 +27,7 @@ jobs:
       - name: Check the inputs
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Download
@@ -101,10 +101,34 @@ jobs:
           grep -E 'Bridge|Exception|rror' player.log | head -40 || true
           [ -n "$ok" ]
           kill -0 $PID
-          ! grep -qE 'NullReferenceException|DllNotFoundException|TypeLoadException|MissingMethodException|Traceback|falling back' player.log
+          if grep -E 'NullReferenceException|DllNotFoundException|TypeLoadException|MissingMethodException|Traceback|falling back' player.log; then exit 1; fi
           # A websocket handshake: an open port alone proves little.
           curl -s -i --max-time 5 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==' http://127.0.0.1:9500/ > ws.txt || true
           head -1 ws.txt | grep 101
+          # A search loads the macOS Bluetooth library. "Off" or "not authorized" are fine here: there is no radio.
+          python3 -m venv v && v/bin/pip install -q websockets==17.4
+          cat > scan.py <<'EOF'
+          import asyncio, json, websockets
+          async def main():
+              async with websockets.connect('ws://127.0.0.1:9500') as ws:
+                  await ws.send(json.dumps({'type': 'scan', 'duration': 4}))
+                  said = []
+                  try:
+                      while True:
+                          m = json.loads(await asyncio.wait_for(ws.recv(), 15))
+                          said.append(m.get('msg') or m['type'])
+                  except asyncio.TimeoutError:
+                      pass
+                  await ws.send(json.dumps({'type': 'ping'}))
+                  assert json.loads(await asyncio.wait_for(ws.recv(), 5))['type'] == 'pong'
+              print('SCAN', said)
+              text = ' '.join(said).lower()
+              assert not any(w in text for w in ('no module', 'cannot import', 'has no attribute', 'architecture', 'dlopen', 'not found')), text
+          asyncio.run(main())
+          EOF
+          v/bin/python scan.py
+          grep -E '\[Bridge\].*(ERROR|WARN|rror)' player.log || true
+          if grep -E 'ModuleNotFound|ImportError|dlopen' player.log; then exit 1; fi
           # Closing the game must not leave the bridge behind.
           kill $PID; sleep 6; kill -9 $PID 2>/dev/null || true; sleep 4
-          ! nc -z 127.0.0.1 9500
+          if nc -z 127.0.0.1 9500; then exit 1; fi
