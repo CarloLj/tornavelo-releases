@@ -1,0 +1,110 @@
+# Finishes the Mac build: Bluetooth bridge, signature and a real start on Intel and Apple Silicon.
+# Copy of tools/mac/mac.yml. Input and output are assets of a draft release, which is not public.
+name: mac
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, x.y.z
+        required: true
+      sha256:
+        description: SHA-256 of the unsigned zip
+        required: true
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  VERSION: ${{ inputs.version }}
+  SHA256: ${{ inputs.sha256 }}
+jobs:
+  sign:
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - name: Check the inputs
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download
+        run: |
+          gh release download "mac-$VERSION" -p "Momentum-$VERSION-mac-unsigned.zip"
+          echo "$SHA256  Momentum-$VERSION-mac-unsigned.zip" | shasum -a 256 -c -
+          ditto -x -k "Momentum-$VERSION-mac-unsigned.zip" .
+      - name: Bluetooth bridge, universal
+        run: |
+          PB="$PWD/Momentum.app/Contents/Resources/Data/StreamingAssets/PythonBridge"
+          mkdir -p b/wheels && cp -R "$PB/src" b/src && cd b
+          lipo -archs "$(python -c 'import sys; print(sys._base_executable)')" | tee archs.txt
+          grep -q x86_64 archs.txt && grep -q arm64 archs.txt
+          python -m pip install -q pyinstaller==6.22.3
+          python -m pip install -q bleak==3.1.0 websockets==17.4 pyobjc-core==13.1 pyobjc-framework-CoreBluetooth==13.1 pyobjc-framework-libdispatch==13.1
+          # pip prefers the wheel of this machine: the universal one is needed.
+          python -m pip download -q --no-deps --only-binary=:all: --platform macosx_10_13_universal2 --python-version 3.12 -d wheels websockets==17.4 pyobjc-core==13.1 pyobjc-framework-CoreBluetooth==13.1 pyobjc-framework-libdispatch==13.1
+          python -m pip install -q --force-reinstall --no-deps wheels/*.whl
+          cat > run_bridge.py <<'EOF'
+          import os, runpy, threading, time
+          # A one-file program is two processes and the game only closes the first: the second leaves with it.
+          parent = os.getppid()
+          def leave_with_parent():
+              while os.getppid() == parent:
+                  time.sleep(1)
+              os._exit(0)
+          threading.Thread(target=leave_with_parent, daemon=True).start()
+          if False: import src.ble_bridge
+          runpy.run_module('src.ble_bridge', run_name='__main__')
+          EOF
+          python -m PyInstaller --onefile --noconfirm --clean --log-level ERROR --target-architecture universal2 --name ble_bridge --collect-submodules src.ble_bridge --hidden-import src.ble_bridge --hidden-import src.ble_manager --hidden-import src.hrm_handler --hidden-import src.zwift_handler --hidden-import src.zwift_cog_handler --collect-submodules bleak --hidden-import websockets --collect-submodules websockets run_bridge.py
+          lipo -archs dist/ble_bridge
+          rm -rf "$PB"/src "$PB"/main.py "$PB"/requirements.txt "$PB"/BUILD_BRIDGE.md
+          mkdir -p "$PB/bin" && cp dist/ble_bridge "$PB/bin/" && chmod 755 "$PB/bin/ble_bridge"
+      - name: Sign (ad hoc) and pack
+        id: pack
+        run: |
+          xattr -cr Momentum.app
+          codesign --force --deep --sign - Momentum.app
+          codesign --verify --deep --strict --verbose=2 Momentum.app
+          lipo -archs Momentum.app/Contents/MacOS/*
+          ditto -c -k --keepParent Momentum.app "Momentum-$VERSION-mac.zip"
+          echo "sha256=$(shasum -a 256 "Momentum-$VERSION-mac.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          gh release upload "mac-$VERSION" "Momentum-$VERSION-mac.zip" --clobber
+  start:
+    needs: sign
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      SUM: ${{ needs.sign.outputs.sha256 }}
+    steps:
+      - name: The game and its bridge start
+        run: |
+          gh release download "mac-$VERSION" -p "Momentum-$VERSION-mac.zip"
+          echo "$SUM  Momentum-$VERSION-mac.zip" | shasum -a 256 -c -
+          ditto -x -k "Momentum-$VERSION-mac.zip" . && uname -m
+          codesign --verify --deep --strict Momentum.app
+          EXE=$(ls Momentum.app/Contents/MacOS/* | head -1)
+          "$EXE" -batchmode -nographics -logFile "$PWD/player.log" & PID=$!
+          ok=
+          for i in $(seq 1 90); do
+            kill -0 $PID 2>/dev/null || break
+            if nc -z 127.0.0.1 9500 2>/dev/null && grep -q 'Bundled bridge started' player.log; then ok=1; break; fi
+            sleep 1
+          done
+          sleep 15
+          grep -E 'Bridge|Exception|rror' player.log | head -40 || true
+          [ -n "$ok" ]
+          kill -0 $PID
+          ! grep -qE 'NullReferenceException|DllNotFoundException|TypeLoadException|MissingMethodException|Traceback|falling back' player.log
+          # A websocket handshake: an open port alone proves little.
+          curl -s -i --max-time 5 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==' http://127.0.0.1:9500/ > ws.txt || true
+          head -1 ws.txt | grep 101
+          # Closing the game must not leave the bridge behind.
+          kill $PID; sleep 6; kill -9 $PID 2>/dev/null || true; sleep 4
+          ! nc -z 127.0.0.1 9500
