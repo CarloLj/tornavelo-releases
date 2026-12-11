@@ -30,6 +30,38 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      # Developer ID (secrets of this repository). Without them the build is signed ad hoc, as before.
+      - name: Signing keychain
+        env:
+          P12: ${{ secrets.MAC_CERT_P12 }}
+          P12_PASS: ${{ secrets.MAC_CERT_PASS }}
+        run: |
+          ENT="$RUNNER_TEMP/tornavelo.entitlements"
+          # Mono needs JIT memory; Unity and the bridge load their own libraries.
+          cat > "$ENT" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>com.apple.security.cs.allow-jit</key><true/>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+            <key>com.apple.security.cs.disable-library-validation</key><true/>
+          </dict></plist>
+          EOF
+          plutil -lint "$ENT"
+          echo "ENTITLEMENTS=$ENT" >> "$GITHUB_ENV"
+          if [ -z "$P12" ]; then echo "No certificate: ad hoc signature."; exit 0; fi
+          KC="$RUNNER_TEMP/sign.keychain-db"; KP=$(openssl rand -hex 16)
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 7200 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/c.p12"
+          security import "$RUNNER_TEMP/c.p12" -k "$KC" -P "$P12_PASS" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/c.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID=$(security find-identity -v -p codesigning "$KC" | grep -o 'Developer ID Application: [^"]*' | head -1)
+          [ -n "$ID" ]
+          echo "SIGN_ID=$ID" >> "$GITHUB_ENV"
       - name: Download
         run: |
           gh release download "mac-$VERSION" -p "Tornavelo-$VERSION-mac-unsigned.zip"
@@ -58,17 +90,46 @@ jobs:
           if False: import src.ble_bridge
           runpy.run_module('src.ble_bridge', run_name='__main__')
           EOF
-          python -m PyInstaller --onefile --noconfirm --clean --log-level ERROR --target-architecture universal2 --name ble_bridge --collect-submodules src.ble_bridge --hidden-import src.ble_bridge --hidden-import src.ble_manager --hidden-import src.hrm_handler --hidden-import src.zwift_handler --hidden-import src.zwift_cog_handler --collect-submodules bleak --hidden-import websockets --collect-submodules websockets run_bridge.py
+          SIGN=()
+          [ -n "$SIGN_ID" ] && SIGN=(--codesign-identity "$SIGN_ID" --osx-entitlements-file "$ENTITLEMENTS")
+          python -m PyInstaller "${SIGN[@]}" --onefile --noconfirm --clean --log-level ERROR --target-architecture universal2 --name ble_bridge --collect-submodules src.ble_bridge --hidden-import src.ble_bridge --hidden-import src.ble_manager --hidden-import src.hrm_handler --hidden-import src.zwift_handler --hidden-import src.zwift_cog_handler --collect-submodules bleak --hidden-import websockets --collect-submodules websockets run_bridge.py
           lipo -archs dist/ble_bridge
           rm -rf "$PB"/src "$PB"/main.py "$PB"/requirements.txt "$PB"/BUILD_BRIDGE.md
           mkdir -p "$PB/bin" && cp dist/ble_bridge "$PB/bin/" && chmod 755 "$PB/bin/ble_bridge"
-      - name: Sign (ad hoc) and pack
+      - name: Sign, notarize and pack
         id: pack
+        env:
+          ASC_KEY: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           xattr -cr Tornavelo.app
-          codesign --force --deep --sign - Tornavelo.app
+          if [ -z "$SIGN_ID" ]; then
+            codesign --force --deep --sign - Tornavelo.app
+          else
+            # Inside out: libraries and plugins first, then the bridge, then the app.
+            find Tornavelo.app/Contents \( -name '*.dylib' -o -name '*.so' \) -type f -print0 | xargs -0 -r codesign --force --timestamp --options runtime --sign "$SIGN_ID"
+            find Tornavelo.app/Contents -name '*.bundle' -type d -prune -print0 | xargs -0 -r codesign --force --timestamp --options runtime --sign "$SIGN_ID"
+            codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" Tornavelo.app/Contents/Resources/Data/StreamingAssets/PythonBridge/bin/ble_bridge
+            codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" Tornavelo.app
+          fi
           codesign --verify --deep --strict --verbose=2 Tornavelo.app
           lipo -archs Tornavelo.app/Contents/MacOS/*
+          if [ -n "$SIGN_ID" ] && [ -n "$ASC_KEY" ]; then
+            printf '%s' "$ASC_KEY" > "$RUNNER_TEMP/asc.p8"
+            ditto -c -k --keepParent Tornavelo.app notarize.zip
+            xcrun notarytool submit notarize.zip --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER" --wait --timeout 45m --output-format json | tee notary.json
+            SUB=$(python3 -c 'import json; print(json.load(open("notary.json"))["id"])')
+            xcrun notarytool log "$SUB" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER" notary-log.json || true
+            grep -E '"(severity|message|path)"' notary-log.json | head -40 || true
+            rm -f "$RUNNER_TEMP/asc.p8" notarize.zip
+            grep -q '"status" *: *"Accepted"' notary.json
+            xcrun stapler staple Tornavelo.app
+            xcrun stapler validate Tornavelo.app
+            spctl --assess --type execute Tornavelo.app  # quiet: the public log does not need the name
+          else
+            echo "Not notarized: macOS will ask the rider to allow the app."
+          fi
           ditto -c -k --keepParent Tornavelo.app "Tornavelo-$VERSION-mac.zip"
           echo "sha256=$(shasum -a 256 "Tornavelo-$VERSION-mac.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           gh release upload "mac-$VERSION" "Tornavelo-$VERSION-mac.zip" --clobber
