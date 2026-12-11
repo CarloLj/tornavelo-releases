@@ -50,6 +50,8 @@ jobs:
           plutil -lint "$ENT"
           echo "ENTITLEMENTS=$ENT" >> "$GITHUB_ENV"
           if [ -z "$P12" ]; then echo "No certificate: ad hoc signature."; exit 0; fi
+          # PowerShell adds a line break when it pipes a secret to gh: drop it.
+          P12_PASS=$(printf '%s' "$P12_PASS" | tr -d '\r\n')
           KC="$RUNNER_TEMP/sign.keychain-db"; KP=$(openssl rand -hex 16)
           security create-keychain -p "$KP" "$KC"
           security set-keychain-settings -lut 7200 "$KC"
@@ -116,7 +118,8 @@ jobs:
           codesign --verify --deep --strict --verbose=2 Tornavelo.app
           lipo -archs Tornavelo.app/Contents/MacOS/*
           if [ -n "$SIGN_ID" ] && [ -n "$ASC_KEY" ]; then
-            printf '%s' "$ASC_KEY" > "$RUNNER_TEMP/asc.p8"
+            ASC_KEY_ID=$(printf '%s' "$ASC_KEY_ID" | tr -d '\r\n '); ASC_ISSUER=$(printf '%s' "$ASC_ISSUER" | tr -d '\r\n ')
+            printf '%s' "$ASC_KEY" | tr -d '\r' > "$RUNNER_TEMP/asc.p8"
             ditto -c -k --keepParent Tornavelo.app notarize.zip
             xcrun notarytool submit notarize.zip --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER" --wait --timeout 45m --output-format json | tee notary.json
             SUB=$(python3 -c 'import json; print(json.load(open("notary.json"))["id"])')
