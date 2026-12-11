@@ -110,7 +110,7 @@ jobs:
             codesign --force --deep --sign - Tornavelo.app
           else
             # Inside out: libraries and plugins first, then the bridge, then the app.
-            find Tornavelo.app/Contents \( -name '*.dylib' -o -name '*.so' \) -type f -print0 | xargs -0 -r codesign --force --timestamp --options runtime --sign "$SIGN_ID"
+            find Tornavelo.app/Contents \( -name '*.dylib' -o -name '*.so' -o -name '*.bundle' \) -type f -print0 | xargs -0 -r codesign --force --timestamp --options runtime --sign "$SIGN_ID"
             find Tornavelo.app/Contents -name '*.bundle' -type d -prune -print0 | xargs -0 -r codesign --force --timestamp --options runtime --sign "$SIGN_ID"
             codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" Tornavelo.app/Contents/Resources/Data/StreamingAssets/PythonBridge/bin/ble_bridge
             codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" Tornavelo.app
